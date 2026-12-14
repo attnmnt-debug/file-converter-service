@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -16,6 +17,10 @@ import java.util.zip.ZipInputStream;
 
 @Component
 public class ZipFileConverter implements FileConverter {
+
+    private static final long MAX_ENTRY_SIZE_BYTES = 10L * 1024 * 1024;
+
+    private static final long MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES = 50L * 1024 * 1024;
 
     private final FileConversionService conversionService;
 
@@ -31,6 +36,7 @@ public class ZipFileConverter implements FileConverter {
     @Override
     public byte[] convert(byte[] content, String fileName) {
         List<byte[]> pdfParts = new ArrayList<>();
+        long totalUncompressedSize = 0;
 
         try(ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(content))) {
             ZipEntry entry;
@@ -38,12 +44,21 @@ public class ZipFileConverter implements FileConverter {
                 if (entry.isDirectory()) {
                     continue;
                 }
-                byte[] entryBytes = zis.readAllBytes();
+
+                byte[] entryBytes = readEntryWithLimits(zis, entry.getName(), totalUncompressedSize);
+                totalUncompressedSize += entryBytes.length;
+
                 byte[] partPdf = conversionService.convertToPdf(entryBytes, entry.getName());
                 pdfParts.add(partPdf);
                 zis.closeEntry();
             }
-        } catch (Exception e) {
+
+
+
+
+        } catch (IllegalArgumentException e) {
+            throw e;
+        }   catch (Exception e) {
             throw new IllegalArgumentException("Ошибка распаковки или конвертации ZIP архива: " + fileName, e);
         }
 
@@ -53,6 +68,34 @@ public class ZipFileConverter implements FileConverter {
 
         return mergePdfs(pdfParts);
     }
+
+    private byte[] readEntryWithLimits(ZipInputStream zis, String entryName, long currentTotalSize) throws IOException {
+        try (ByteArrayOutputStream entryOut = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            long entrySize = 0;
+            int bytesRead;
+
+            while ((bytesRead = zis.read(buffer)) != -1) {
+                entrySize += bytesRead;
+
+                if (entrySize > MAX_ENTRY_SIZE_BYTES) {
+                    throw new IllegalArgumentException(
+                            "Файл внутри превышает максимальный размер  (" + MAX_ENTRY_SIZE_BYTES + " bytes): " + entryName
+                    );
+                }
+
+                if (currentTotalSize + entrySize > MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES) {
+                    throw new IllegalArgumentException(
+                            "Общий размер распакованных данных архива превышает лимит (" + MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES + " bytes): "
+                    );
+                }
+                entryOut.write(buffer, 0, bytesRead);
+            }
+            return entryOut.toByteArray();
+        }
+    }
+
+
 
     private byte[] mergePdfs(List<byte[]> pdfParts) {
         try (ByteArrayOutputStream mergedOut = new ByteArrayOutputStream()) {

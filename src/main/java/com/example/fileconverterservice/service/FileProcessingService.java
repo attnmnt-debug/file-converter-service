@@ -24,8 +24,7 @@ import java.util.UUID;
 @Slf4j
 public class FileProcessingService {
 
-    private final InboxEventRepository inboxEventRepository;
-    private final OutboxEventRepository outboxEventRepository;
+    private final InboxOutboxService inboxOutboxService;
     private final MinioStorageService minioStorageService;
     private final FileConversionService fileConversionService;
     private final ObjectMapper objectMapper;
@@ -33,66 +32,73 @@ public class FileProcessingService {
     @Value("${app.kafka.topics.output}")
     private String outputTopic;
 
-    @Transactional
     public void processEvent(FileConversionRequestEvent request) {
-        if(inboxEventRepository.existsById(request.eventId())) {
+        if (!inboxOutboxService.tryClaimEvent(request.eventId())) {
             log.warn("Событие {} уже было обработано ранее (Inbox). Пропускаем дубль.", request.eventId());
             return;
         }
 
-        FileConversionResultEvent resultEvent;
         try {
-            byte[] sourceBytes = minioStorageService.downloadFile(request.sourceBucket(), request.sourceObjectKey());
-            byte[] pdfBytes = fileConversionService.convertToPdf(sourceBytes, request.sourceObjectKey());
+            FileConversionResultEvent resultEvent = convertSafely(request);
 
-            String targetObjectKey = buildTargetPdfKey(request.sourceObjectKey());
-            minioStorageService.uploadPfd(targetObjectKey, pdfBytes);
+            OutboxEvent outboxEvent = OutboxEvent.builder()
+                    .id(UUID.randomUUID())
+                    .topic(outputTopic)
+                    .messageKey(request.eventId().toString())
+                    .payload(toJson(resultEvent))
+                    .createdAt(Instant.now())
+                    .build();
 
-            resultEvent = new FileConversionResultEvent(
-                    request.eventId(),
-                    request.sourceBucket(),
-                    request.sourceObjectKey(),
-                    "SUCCESS",
-                    minioStorageService.getOutputBucket(),
-                    targetObjectKey,
-                    null
-            );
-            log.info("Файл {}/{} успешно сконвертирован в {}/{}",
-                    request.sourceBucket(), request.sourceObjectKey(),
-                    minioStorageService.getOutputBucket(), targetObjectKey);
-        } catch (Exception e) {
-            log.error("Ошибка при конвертации файла: {}/{}: {}",  request.sourceBucket(), request.sourceObjectKey(), e.getMessage());
+            inboxOutboxService.saveOutboxEvent(outboxEvent);
+        } catch (Exception fatalException) {
+            inboxOutboxService.releaseClaim(request.eventId());
+            throw fatalException;
+        }
+    }
+        private FileConversionResultEvent convertSafely(FileConversionRequestEvent request) {
+            try {
+                byte[] sourceBytes = minioStorageService.downloadFile(request.sourceBucket(), request.sourceObjectKey());
+                byte[] pdfBytes = fileConversionService.convertToPdf(sourceBytes, request.sourceObjectKey());
 
-            resultEvent = new FileConversionResultEvent(
-                    request.eventId(),
-                    request.sourceBucket(),
-                    request.sourceObjectKey(),
-                    "FAILED",
-                    null,
-                    null,
-                    e.getMessage()
-            );
+                String targetObjectKey = buildTargetPdfKey(request.sourceObjectKey());
+                minioStorageService.uploadPfd(targetObjectKey, pdfBytes);
+
+                log.info("Файл {}/{} успешно сконвертирован в {}/{}",
+                        request.sourceBucket(), request.sourceObjectKey(),
+                        minioStorageService.getOutputBucket(), targetObjectKey);
+
+                return new FileConversionResultEvent(
+                        request.eventId(),
+                        request.sourceBucket(),
+                        request.sourceObjectKey(),
+                        "SUCCESS",
+                        minioStorageService.getOutputBucket(),
+                        targetObjectKey,
+                        null
+                );
+
+            } catch (Exception e) {
+                log.error("Ошибка при конвертации файла: {}/{}: {}", request.sourceBucket(), request.sourceObjectKey(), e.getMessage());
+
+                return new FileConversionResultEvent(
+                        request.eventId(),
+                        request.sourceBucket(),
+                        request.sourceObjectKey(),
+                        "FAILED",
+                        null,
+                        null,
+                        e.getMessage()
+                );
+            }
         }
 
-        inboxEventRepository.save(new InboxEvent(request.eventId(), Instant.now()));
+        private String buildTargetPdfKey(String sourceObjectKey) {
+         int dotIndex = sourceObjectKey.lastIndexOf('.');
+         String baseName = (dotIndex > 0) ? sourceObjectKey.substring(0, dotIndex) : sourceObjectKey;
+         return baseName + ".pdf";
+        }
 
-        OutboxEvent outboxEvent = OutboxEvent.builder()
-                .id(UUID.randomUUID())
-                .topic(outputTopic)
-                .messageKey(request.eventId().toString())
-                .payload(toJson(resultEvent))
-                .createdAt(Instant.now())
-                .build();
-        outboxEventRepository.save(outboxEvent);
-    }
-
-    private String buildTargetPdfKey(String sourceObjectKey) {
-        int dotIndex = sourceObjectKey.lastIndexOf('.');
-        String baseName = (dotIndex > 0) ? sourceObjectKey.substring(0, dotIndex) : sourceObjectKey;
-        return baseName + ".pdf";
-    }
-
-    private String toJson(Object value) {
+        private String toJson(Object value) {
         return objectMapper.writeValueAsString(value);
-    }
+        }
 }

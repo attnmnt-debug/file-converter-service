@@ -1,6 +1,8 @@
 package com.example.fileconverterservice.converter;
 
+import com.lowagie.text.Font;
 import com.lowagie.text.Paragraph;
+import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfWriter;
 import org.springframework.stereotype.Component;
 
@@ -10,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 
 @Component
 public class TextFileConverter implements FileConverter {
+
+    private static final String FONT_PATH = "fonts/arial.ttf";
 
     @Override
     public boolean supports(String extension) {
@@ -23,8 +27,11 @@ public class TextFileConverter implements FileConverter {
             PdfWriter.getInstance(document, out);
             document.open();
 
+            BaseFont baseFont = BaseFont.createFont(FONT_PATH, BaseFont.IDENTITY_H, BaseFont.EMBEDDED);
+            Font font = new Font(baseFont, 12);
+
             String text = new String(content, StandardCharsets.UTF_8);
-            document.add(new Paragraph(text));
+            document.add(new Paragraph(text, font));
 
             document.close();
             return out.toByteArray();

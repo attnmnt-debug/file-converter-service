@@ -1,3 +1,5 @@
 databaseChangeLog:
   - include:
       file: db/changelog/001-create-inbox-outbox-tables.yaml
+  - include:
+      file: db/changelog/002-add-locked-until-to-outbox.yaml
