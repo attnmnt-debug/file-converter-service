@@ -33,10 +33,7 @@ public class FileProcessingService {
     private String outputTopic;
 
     public void processEvent(FileConversionRequestEvent request) {
-        if (inboxOutboxService.isAlreadyProcessed(request.eventId())) {
-            log.warn("Событие {} уже было обработано ранее (Inbox). Пропускаем дубль.", request.eventId());
-            return;
-        }
+
         FileConversionResultEvent resultEvent = convertSafely(request);
 
         OutboxEvent outboxEvent = OutboxEvent.builder()
@@ -50,49 +47,48 @@ public class FileProcessingService {
         inboxOutboxService.saveInboxAndOutboxAtomically(request.eventId(), outboxEvent);
     }
 
+    private FileConversionResultEvent convertSafely(FileConversionRequestEvent request) {
+        try {
+            byte[] sourceBytes = minioStorageService.downloadFile(request.sourceBucket(), request.sourceObjectKey());
+            byte[] pdfBytes = fileConversionService.convertToPdf(sourceBytes, request.sourceObjectKey());
 
-        private FileConversionResultEvent convertSafely(FileConversionRequestEvent request) {
-            try {
-                byte[] sourceBytes = minioStorageService.downloadFile(request.sourceBucket(), request.sourceObjectKey());
-                byte[] pdfBytes = fileConversionService.convertToPdf(sourceBytes, request.sourceObjectKey());
+            String targetObjectKey = buildTargetPdfKey(request.sourceObjectKey());
+            minioStorageService.uploadPdf(targetObjectKey, pdfBytes);
 
-                String targetObjectKey = buildTargetPdfKey(request.sourceObjectKey());
-                minioStorageService.uploadPfd(targetObjectKey, pdfBytes);
+            log.info("Файл {}/{} успешно сконвертирован в {}/{}",
+                    request.sourceBucket(), request.sourceObjectKey(),
+                    minioStorageService.getOutputBucket(), targetObjectKey);
 
-                log.info("Файл {}/{} успешно сконвертирован в {}/{}",
-                        request.sourceBucket(), request.sourceObjectKey(),
-                        minioStorageService.getOutputBucket(), targetObjectKey);
+            return new FileConversionResultEvent(
+                    request.eventId(),
+                    request.sourceBucket(),
+                    request.sourceObjectKey(),
+                    "SUCCESS",
+                    minioStorageService.getOutputBucket(),
+                    targetObjectKey,
+                    null
+            );
+        } catch (Exception e) {
+            log.error("Ошибка при конвертации файла {}/{}: {}",
+                    request.sourceBucket(), request.sourceObjectKey(), e.getMessage());
 
-                return new FileConversionResultEvent(
-                        request.eventId(),
-                        request.sourceBucket(),
-                        request.sourceObjectKey(),
-                        "SUCCESS",
-                        minioStorageService.getOutputBucket(),
-                        targetObjectKey,
-                        null
-                );
-
-            } catch (Exception e) {
-                log.error("Ошибка при конвертации файла: {}/{}: {}", request.sourceBucket(), request.sourceObjectKey(), e.getMessage());
-
-                return new FileConversionResultEvent(
-                        request.eventId(),
-                        request.sourceBucket(),
-                        request.sourceObjectKey(),
-                        "FAILED",
-                        null,
-                        null,
-                        e.getMessage()
-                );
-            }
+            return new FileConversionResultEvent(
+                    request.eventId(),
+                    request.sourceBucket(),
+                    request.sourceObjectKey(),
+                    "FAILED",
+                    null,
+                    null,
+                    e.getMessage()
+            );
         }
+    }
 
-        private String buildTargetPdfKey(String sourceObjectKey) {
-         int dotIndex = sourceObjectKey.lastIndexOf('.');
-         String baseName = (dotIndex > 0) ? sourceObjectKey.substring(0, dotIndex) : sourceObjectKey;
-         return baseName + ".pdf";
-        }
+    private String buildTargetPdfKey(String sourceObjectKey) {
+        int dotIndex = sourceObjectKey.lastIndexOf('.');
+        String baseName = (dotIndex > 0) ? sourceObjectKey.substring(0, dotIndex) : sourceObjectKey;
+        return baseName + ".pdf";
+    }
 
         private String toJson(Object value) {
         return objectMapper.writeValueAsString(value);

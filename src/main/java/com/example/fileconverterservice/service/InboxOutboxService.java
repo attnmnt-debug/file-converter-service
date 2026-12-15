@@ -20,10 +20,6 @@ public class InboxOutboxService {
     private final InboxEventRepository inboxEventRepository;
     private final OutboxEventRepository outboxEventRepository;
 
-    @Transactional(readOnly = true)
-    public boolean isAlreadyProcessed(UUID eventId) {
-        return inboxEventRepository.insertIfAbsent(eventId, Instant.now()) == 1;
-    }
 
     @Transactional
     public void saveInboxAndOutboxAtomically(UUID eventId, OutboxEvent outboxEvent) {

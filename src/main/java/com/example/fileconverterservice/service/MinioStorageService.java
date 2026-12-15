@@ -51,7 +51,7 @@ public class MinioStorageService {
         }
     }
 
-    public void uploadPfd(String objectKey, byte[] pdfBytes) {
+    public void uploadPdf(String objectKey, byte[] pdfBytes) {
         try (ByteArrayInputStream stream = new ByteArrayInputStream(pdfBytes)) {
             minioClient.putObject(
                     PutObjectArgs.builder()
