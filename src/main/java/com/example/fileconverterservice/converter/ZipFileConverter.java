@@ -53,9 +53,6 @@ public class ZipFileConverter implements FileConverter {
                 zis.closeEntry();
             }
 
-
-
-
         } catch (IllegalArgumentException e) {
             throw e;
         }   catch (Exception e) {
@@ -102,16 +99,19 @@ public class ZipFileConverter implements FileConverter {
             Document document = new Document();
             PdfCopy copy = new PdfCopy(document, mergedOut);
             document.open();
-
-            for (byte[] pdfBytes : pdfParts) {
-                PdfReader reader = new PdfReader(pdfBytes);
-                for (int page = 1; page <= reader.getNumberOfPages(); page++) {
-                    copy.addPage(copy.getImportedPage(reader, page));
+            try {
+                for (byte[] pdfBytes : pdfParts) {
+                    try (PdfReader reader = new PdfReader(pdfBytes)) {
+                        for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                            copy.addPage(copy.getImportedPage(reader, page));
+                        }
+                    }
                 }
-                reader.close();
+            } finally {
+                if (document.isOpen()) {
+                    document.close();
+                }
             }
-
-            document.close();
             return mergedOut.toByteArray();
         } catch (Exception e) {
             throw new RuntimeException("Ошибка объединения PDF страниц из архива", e);

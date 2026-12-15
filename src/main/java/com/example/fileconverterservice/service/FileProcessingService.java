@@ -33,28 +33,24 @@ public class FileProcessingService {
     private String outputTopic;
 
     public void processEvent(FileConversionRequestEvent request) {
-        if (!inboxOutboxService.tryClaimEvent(request.eventId())) {
+        if (inboxOutboxService.isAlreadyProcessed(request.eventId())) {
             log.warn("Событие {} уже было обработано ранее (Inbox). Пропускаем дубль.", request.eventId());
             return;
         }
+        FileConversionResultEvent resultEvent = convertSafely(request);
 
-        try {
-            FileConversionResultEvent resultEvent = convertSafely(request);
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .id(UUID.randomUUID())
+                .topic(outputTopic)
+                .messageKey(request.eventId().toString())
+                .payload(toJson(resultEvent))
+                .createdAt(Instant.now())
+                .build();
 
-            OutboxEvent outboxEvent = OutboxEvent.builder()
-                    .id(UUID.randomUUID())
-                    .topic(outputTopic)
-                    .messageKey(request.eventId().toString())
-                    .payload(toJson(resultEvent))
-                    .createdAt(Instant.now())
-                    .build();
-
-            inboxOutboxService.saveOutboxEvent(outboxEvent);
-        } catch (Exception fatalException) {
-            inboxOutboxService.releaseClaim(request.eventId());
-            throw fatalException;
-        }
+        inboxOutboxService.saveInboxAndOutboxAtomically(request.eventId(), outboxEvent);
     }
+
+
         private FileConversionResultEvent convertSafely(FileConversionRequestEvent request) {
             try {
                 byte[] sourceBytes = minioStorageService.downloadFile(request.sourceBucket(), request.sourceObjectKey());
