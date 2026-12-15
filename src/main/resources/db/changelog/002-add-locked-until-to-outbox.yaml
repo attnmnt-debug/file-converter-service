@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-add-locked-until-to-outbox
+      author: dev
+      changes:
+        - addColumn:
+            tableName: outbox_events
+            columns:
+              - column:
+                  name: locked_until
+                  type: TIMESTAMPTZ

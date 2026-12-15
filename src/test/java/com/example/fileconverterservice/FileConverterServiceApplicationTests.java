@@ -1,4 +1,4 @@
-package com.example.file_converter_service;
+package com.example.fileconverterservice;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
