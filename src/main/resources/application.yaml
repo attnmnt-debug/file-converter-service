@@ -44,3 +44,14 @@ app:
       input: file-conversion-requests
       output: file-conversion-results
 
+
+
+server:
+  port: 8081
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/} # Адрес реестра Eureka
+  instance:
+    prefer-ip-address: true
